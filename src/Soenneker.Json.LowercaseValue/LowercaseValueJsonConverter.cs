@@ -1,6 +1,8 @@
 using System.Text.Json.Serialization;
 using System.Text.Json;
 using System;
+using System.Buffers;
+using System.Text;
 using Soenneker.Extensions.String;
 
 namespace Soenneker.Json.LowercaseValue;
@@ -38,6 +40,14 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         if (reader.TokenType != JsonTokenType.String)
             throw new JsonException($"Expected a JSON string but found {reader.TokenType}.");
 
+        if (!reader.HasValueSequence && !reader.ValueIsEscaped && reader.ValueSpan.Length <= 512)
+        {
+            ReadOnlySpan<byte> source = reader.ValueSpan;
+            Span<byte> lower = stackalloc byte[source.Length];
+            if (Ascii.ToLower(source, lower, out _) == OperationStatus.Done)
+                return Encoding.ASCII.GetString(lower);
+        }
+
         return reader.GetString()?.ToLowerInvariantFast();
     }
 
@@ -51,6 +61,16 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
     {
         if (value is not string stringValue)
             throw new InvalidOperationException(_cannotConvertError);
+
+        if (stringValue.Length <= 512)
+        {
+            Span<char> lower = stackalloc char[stringValue.Length];
+            if (Ascii.ToLower(stringValue, lower, out _) == OperationStatus.Done)
+            {
+                writer.WriteStringValue(lower);
+                return;
+            }
+        }
 
         writer.WriteStringValue(stringValue.ToLowerInvariantFast());
     }
