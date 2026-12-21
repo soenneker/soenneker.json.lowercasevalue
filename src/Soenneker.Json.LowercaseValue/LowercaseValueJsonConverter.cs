@@ -40,12 +40,14 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         if (reader.TokenType != JsonTokenType.String)
             throw new JsonException($"Expected a JSON string but found {reader.TokenType}.");
 
-        if (!reader.HasValueSequence && !reader.ValueIsEscaped && reader.ValueSpan.Length <= 512)
+        if (!reader.HasValueSequence && !reader.ValueIsEscaped)
         {
             ReadOnlySpan<byte> source = reader.ValueSpan;
-            Span<byte> lower = stackalloc byte[source.Length];
-            if (Ascii.ToLower(source, lower, out _) == OperationStatus.Done)
-                return Encoding.ASCII.GetString(lower);
+            if (Ascii.IsValid(source))
+            {
+                return string.Create(source.Length, source, static (destination, bytes) =>
+                    Ascii.ToLower(bytes, destination, out _));
+            }
         }
 
         return reader.GetString()?.ToLowerInvariantFast();
@@ -70,6 +72,28 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
                 writer.WriteStringValue(lower);
                 return;
             }
+        }
+        else if (Ascii.IsValid(stringValue))
+        {
+            if (!stringValue.AsSpan().ContainsAnyInRange('A', 'Z'))
+            {
+                writer.WriteStringValue(stringValue);
+                return;
+            }
+
+            char[] buffer = ArrayPool<char>.Shared.Rent(stringValue.Length);
+            try
+            {
+                Span<char> lower = buffer.AsSpan(0, stringValue.Length);
+                Ascii.ToLower(stringValue, lower, out _);
+                writer.WriteStringValue(lower);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+            }
+
+            return;
         }
 
         writer.WriteStringValue(stringValue.ToLowerInvariantFast());

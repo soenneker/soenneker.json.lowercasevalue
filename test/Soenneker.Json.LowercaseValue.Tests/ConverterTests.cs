@@ -26,4 +26,16 @@ public class ConverterTests
         result!.Test.Should().Be("mixed");
         result.Test1.Should().Be("UNCHANGED");
     }
+
+    [Test]
+    public void LongAsciiValuesAreLowercasedOnReadAndWrite()
+    {
+        string upper = new string('A', 1025);
+        string lower = new string('a', 1025);
+        string json = System.Text.Json.JsonSerializer.Serialize(new TestClass { Test = upper });
+        json.Should().Contain(lower);
+
+        var result = System.Text.Json.JsonSerializer.Deserialize<TestClass>("{\"Test\":\"" + upper + "\"}");
+        result!.Test.Should().Be(lower);
+    }
 }
