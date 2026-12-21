@@ -38,4 +38,22 @@ public class ConverterTests
         var result = System.Text.Json.JsonSerializer.Deserialize<TestClass>("{\"Test\":\"" + upper + "\"}");
         result!.Test.Should().Be(lower);
     }
+
+    [Test]
+    public void Should_lowercase_escaped_and_long_values()
+    {
+        string suffix = new string('A', 1024);
+        var result = System.Text.Json.JsonSerializer.Deserialize<TestClass>(
+            "{\"Test\":\"Mi\\u0058eD\\n" + suffix + "\"}");
+
+        result!.Test.Should().Be("mixed\n" + new string('a', 1024));
+    }
+
+    [Test]
+    public void Should_preserve_unicode_casing_for_escaped_values()
+    {
+        var result = System.Text.Json.JsonSerializer.Deserialize<TestClass>("""{"Test":"\u00C9COLE"}""");
+
+        result!.Test.Should().Be("\u00E9cole");
+    }
 }

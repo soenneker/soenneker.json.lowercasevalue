@@ -49,8 +49,34 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
                     Ascii.ToLower(bytes, destination, out _));
             }
         }
+        else
+        {
+            long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
+            if (length <= Array.MaxLength)
+                return ReadEncoded(ref reader, (int)length);
+        }
 
         return reader.GetString()?.ToLowerInvariantFast();
+    }
+
+    private static string ReadEncoded(ref Utf8JsonReader reader, int length)
+    {
+        char[]? rented = null;
+        Span<char> buffer = length <= 512 ? stackalloc char[length] : (rented = ArrayPool<char>.Shared.Rent(length));
+        try
+        {
+            Span<char> value = buffer[..reader.CopyString(buffer)];
+            if (!Ascii.IsValid(value))
+                return value.ToString().ToLowerInvariantFast();
+
+            Ascii.ToLowerInPlace(value, out _);
+            return value.ToString();
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
     }
 
     /// <summary>
