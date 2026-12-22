@@ -7,6 +7,36 @@ namespace Soenneker.Json.LowercaseValue.Tests;
 public class ConverterTests
 {
     [Test]
+    public void Raw_unicode_handles_short_and_pooled_boundaries()
+    {
+        var converter = new LowercaseValueJsonConverter();
+        var options = new JsonSerializerOptions();
+        foreach (int size in new[] { 0, 1, 62, 63, 64, 509, 510, 511 })
+        {
+            string prefix = new string('a', size);
+            foreach (string text in new[] { prefix + "\u00C9", prefix + "A\u00C9", "\u00E9" + prefix + "\U00010400" })
+            {
+                byte[] json = System.Text.Encoding.UTF8.GetBytes("\"" + text + "\"");
+                var reader = new Utf8JsonReader(json);
+                reader.Read();
+                converter.Read(ref reader, typeof(string), options).Should().Be(text.ToLowerInvariantFast());
+            }
+        }
+    }
+
+    [Test]
+    public void Raw_unicode_rejects_invalid_utf8()
+    {
+        System.Action read = () =>
+        {
+            var reader = new Utf8JsonReader(new byte[] { 34, 0xC3, 0x28, 34 });
+            reader.Read();
+            new LowercaseValueJsonConverter().Read(ref reader, typeof(string), new JsonSerializerOptions());
+        };
+        read.Should().Throw<System.InvalidOperationException>();
+    }
+
+    [Test]
     public void Mixed_unicode_matches_invariant_fast_casing_on_read_and_write()
     {
         string prefix = new string('A', 1024);

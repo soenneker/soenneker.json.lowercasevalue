@@ -3,6 +3,7 @@ using System.Text.Json;
 using System;
 using System.Buffers;
 using System.Text;
+using System.Text.Unicode;
 using Soenneker.Extensions.String;
 
 namespace Soenneker.Json.LowercaseValue;
@@ -48,6 +49,9 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
                 return string.Create(source.Length, source, static (destination, bytes) =>
                     Ascii.ToLower(bytes, destination, out _));
             }
+
+            if (source.Length < 64)
+                return ReadUnicode(ref reader, source);
         }
 
         long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
@@ -55,6 +59,35 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
             return ReadEncoded(ref reader, (int)length);
 
         return reader.GetString()?.ToLowerInvariantFast();
+    }
+
+    private static string ReadUnicode(ref Utf8JsonReader reader, ReadOnlySpan<byte> source)
+    {
+        Span<char> buffer = stackalloc char[source.Length];
+        if (Utf8.ToUtf16(source, buffer, out _, out int written, replaceInvalidSequences: false) != OperationStatus.Done)
+            return reader.GetString()!;
+
+        Span<char> value = buffer[..written];
+        // Keep the original text for whole-string casing if the first
+        // uppercase letter is non-ASCII, matching ToLowerInvariantFast.
+        bool asciiLed = false;
+        foreach (ref char c in value)
+        {
+            if (!char.IsUpper(c))
+                continue;
+
+            if (!asciiLed)
+            {
+                if (!char.IsAscii(c))
+                    return string.Create(value.Length, (ReadOnlySpan<char>)value, static (destination, text) =>
+                        text.ToLowerInvariant(destination));
+                asciiLed = true;
+            }
+
+            c = char.ToLowerInvariant(c);
+        }
+
+        return new string(value);
     }
 
     private static string ReadEncoded(ref Utf8JsonReader reader, int length)
