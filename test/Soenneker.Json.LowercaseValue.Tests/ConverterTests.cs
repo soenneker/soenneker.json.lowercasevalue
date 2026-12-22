@@ -103,4 +103,20 @@ public class ConverterTests
 
         result!.Test.Should().Be("\u00E9cole");
     }
+
+    [Test]
+    public void Ascii_writes_preserve_json_escaping_across_the_pool_boundary()
+    {
+        var converter = new LowercaseValueJsonConverter();
+        var options = new JsonSerializerOptions();
+        foreach (int length in new[] { 0, 1, 511, 512, 513, 4096 })
+        {
+            string value = new string('A', length) + "\"\\\n<>&";
+            var output = new System.Buffers.ArrayBufferWriter<byte>();
+            using var writer = new Utf8JsonWriter(output);
+            converter.Write(writer, value, options);
+            writer.Flush();
+            System.Text.Encoding.UTF8.GetString(output.WrittenSpan).Should().Be(JsonSerializer.Serialize(value.ToLowerInvariant()));
+        }
+    }
 }

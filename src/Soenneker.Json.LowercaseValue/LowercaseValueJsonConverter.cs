@@ -163,18 +163,39 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
 
         if (stringValue.Length <= 512)
         {
-            Span<char> lower = stackalloc char[stringValue.Length];
-            if (Ascii.ToLower(stringValue, lower, out _) != OperationStatus.Done)
-                LowerUnicode(stringValue, lower);
+            // ASCII characters map one-to-one to UTF-8 bytes, including those escaped by the JSON writer.
+            Span<byte> utf8 = stackalloc byte[stringValue.Length];
+            if (Ascii.ToLower(stringValue, utf8, out _) == OperationStatus.Done)
+            {
+                writer.WriteStringValue(utf8);
+                return;
+            }
 
+            Span<char> lower = stackalloc char[stringValue.Length];
+            LowerUnicode(stringValue, lower);
             writer.WriteStringValue(lower);
             return;
         }
 
-        bool ascii = Ascii.IsValid(stringValue);
-        if (ascii && !stringValue.AsSpan().ContainsAnyInRange('A', 'Z'))
+        if (Ascii.IsValid(stringValue))
         {
-            writer.WriteStringValue(stringValue);
+            if (!stringValue.AsSpan().ContainsAnyInRange('A', 'Z'))
+            {
+                writer.WriteStringValue(stringValue);
+                return;
+            }
+
+            byte[] rented = ArrayPool<byte>.Shared.Rent(stringValue.Length);
+            try
+            {
+                Span<byte> utf8 = rented.AsSpan(0, stringValue.Length);
+                Ascii.ToLower(stringValue, utf8, out _);
+                writer.WriteStringValue(utf8);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented, clearArray: true);
+            }
             return;
         }
 
@@ -182,10 +203,7 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         try
         {
             Span<char> lower = buffer.AsSpan(0, stringValue.Length);
-            if (ascii)
-                Ascii.ToLower(stringValue, lower, out _);
-            else
-                LowerUnicode(stringValue, lower);
+            LowerUnicode(stringValue, lower);
             writer.WriteStringValue(lower);
         }
         finally
