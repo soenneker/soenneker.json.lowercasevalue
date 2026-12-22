@@ -1,9 +1,26 @@
 using AwesomeAssertions;
+using Soenneker.Extensions.String;
+using System.Text.Json;
 
 namespace Soenneker.Json.LowercaseValue.Tests;
 
 public class ConverterTests
 {
+    [Test]
+    public void Mixed_unicode_matches_invariant_fast_casing_on_read_and_write()
+    {
+        string prefix = new string('A', 1024);
+        foreach (string input in new[] { "A\U00010400É", "É\U00010400A", "ǅⅢA", "é" + prefix, prefix + "ΩÉ", "É" + prefix })
+        {
+            string expected = input.ToLowerInvariantFast();
+            TestClass? result = JsonSerializer.Deserialize<TestClass>("{\"Test\":" + JsonSerializer.Serialize(input) + "}");
+            result!.Test.Should().Be(expected);
+
+            using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(new TestClass { Test = input }));
+            json.RootElement.GetProperty("Test").GetString().Should().Be(expected);
+        }
+    }
+
     [Test]
     public void Should_convert_with_systemtextjson()
     {

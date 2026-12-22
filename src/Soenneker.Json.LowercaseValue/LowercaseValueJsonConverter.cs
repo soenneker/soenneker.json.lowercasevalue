@@ -49,12 +49,10 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
                     Ascii.ToLower(bytes, destination, out _));
             }
         }
-        else
-        {
-            long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
-            if (length <= Array.MaxLength)
-                return ReadEncoded(ref reader, (int)length);
-        }
+
+        long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
+        if (length <= Array.MaxLength)
+            return ReadEncoded(ref reader, (int)length);
 
         return reader.GetString()?.ToLowerInvariantFast();
     }
@@ -67,7 +65,8 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         {
             Span<char> value = buffer[..reader.CopyString(buffer)];
             if (!Ascii.IsValid(value))
-                return value.ToString().ToLowerInvariantFast();
+                return string.Create(value.Length, (ReadOnlySpan<char>)value, static (destination, source) =>
+                    LowerUnicode(source, destination));
 
             Ascii.ToLowerInPlace(value, out _);
             return value.ToString();
@@ -76,6 +75,45 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         {
             if (rented is not null)
                 ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    private static void LowerUnicode(ReadOnlySpan<char> source, Span<char> destination)
+    {
+        // Match ToLowerInvariantFast: the first uppercase character selects whole-string
+        // Unicode casing or per-character casing for an ASCII-led change.
+        bool asciiLed = false;
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (char.IsAscii(c))
+            {
+                if (source.Length - i >= 64 && char.IsAscii(source[i + 1]) && Ascii.IsValid(source.Slice(i, 16)))
+                {
+                    Ascii.ToLower(source[i..], destination[i..], out int written);
+                    asciiLed = asciiLed || !source.Slice(i, written).SequenceEqual(destination.Slice(i, written));
+                    i += written - 1;
+                    continue;
+                }
+
+                if (char.IsAsciiLetterUpper(c))
+                {
+                    asciiLed = true;
+                    c = (char)(c + 32);
+                }
+            }
+            else if (char.IsUpper(c))
+            {
+                if (!asciiLed)
+                {
+                    source.ToLowerInvariant(destination);
+                    return;
+                }
+
+                c = char.ToLowerInvariant(c);
+            }
+
+            destination[i] = c;
         }
     }
 
@@ -93,35 +131,33 @@ public sealed class LowercaseValueJsonConverter : JsonConverter<object>
         if (stringValue.Length <= 512)
         {
             Span<char> lower = stackalloc char[stringValue.Length];
-            if (Ascii.ToLower(stringValue, lower, out _) == OperationStatus.Done)
-            {
-                writer.WriteStringValue(lower);
-                return;
-            }
-        }
-        else if (Ascii.IsValid(stringValue))
-        {
-            if (!stringValue.AsSpan().ContainsAnyInRange('A', 'Z'))
-            {
-                writer.WriteStringValue(stringValue);
-                return;
-            }
+            if (Ascii.ToLower(stringValue, lower, out _) != OperationStatus.Done)
+                LowerUnicode(stringValue, lower);
 
-            char[] buffer = ArrayPool<char>.Shared.Rent(stringValue.Length);
-            try
-            {
-                Span<char> lower = buffer.AsSpan(0, stringValue.Length);
-                Ascii.ToLower(stringValue, lower, out _);
-                writer.WriteStringValue(lower);
-            }
-            finally
-            {
-                ArrayPool<char>.Shared.Return(buffer, clearArray: true);
-            }
-
+            writer.WriteStringValue(lower);
             return;
         }
 
-        writer.WriteStringValue(stringValue.ToLowerInvariantFast());
+        bool ascii = Ascii.IsValid(stringValue);
+        if (ascii && !stringValue.AsSpan().ContainsAnyInRange('A', 'Z'))
+        {
+            writer.WriteStringValue(stringValue);
+            return;
+        }
+
+        char[] buffer = ArrayPool<char>.Shared.Rent(stringValue.Length);
+        try
+        {
+            Span<char> lower = buffer.AsSpan(0, stringValue.Length);
+            if (ascii)
+                Ascii.ToLower(stringValue, lower, out _);
+            else
+                LowerUnicode(stringValue, lower);
+            writer.WriteStringValue(lower);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+        }
     }
 }
